@@ -18,24 +18,38 @@ import android.view.accessibility.AccessibilityEvent;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.Locale;
 
 public class AutoPilotService extends AccessibilityService {
-    private static final String GAME_PACKAGE = "ss.randomkzn.com.autopilot2";
+    private static final String GAME_PACKAGE = "ss.randomkzn.com.autopilot3";
+    private static final long CAPTURE_INTERVAL_MS = 650L;
+    private static final long ACTION_COOLDOWN_MS = 620L;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private View panel;
     private TextView status;
     private volatile String foregroundPackage = "";
-    private boolean running = false;
-    private boolean screenshotBusy = false;
+    private volatile boolean running = false;
+    private volatile boolean screenshotBusy = false;
+
     private long lastMoveAt = 0L;
-    private int lane = 1;
-    private boolean nextEscapeIsJump = true;
+    private int lane = 1; // 0 = esquerda, 1 = centro, 2 = direita
+    private int dangerFrames = 0;
+    private int captures = 0;
+    private int gestures = 0;
+    private boolean lastGestureAccepted = true;
+    private float lastLeftRisk = 0f, lastCenterRisk = 0f, lastRightRisk = 0f;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        String rootPackage = activeRootPackage();
+        if (GAME_PACKAGE.equals(rootPackage)) {
+            foregroundPackage = GAME_PACKAGE;
+            showPanel();
+        }
         handler.removeCallbacks(loop);
         handler.post(loop);
     }
@@ -45,19 +59,27 @@ public class AutoPilotService extends AccessibilityService {
         if (event == null || event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         if (pkg.isEmpty()) return;
-        foregroundPackage = pkg;
-        if (GAME_PACKAGE.equals(pkg)) {
-            showPanel();
-        } else {
-            hidePanel();
-            running = false;
+
+        // Content-change events can originate from overlays and Unity's surface.
+        // Only a real foreground-window transition may stop the bot.
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            foregroundPackage = pkg;
+            if (GAME_PACKAGE.equals(pkg)) {
+                showPanel();
+            } else {
+                running = false;
+                hidePanel();
+            }
+        } else if (GAME_PACKAGE.equals(pkg)) {
+            foregroundPackage = GAME_PACKAGE;
+            if (panel == null) showPanel();
         }
     }
 
     @Override
     public void onInterrupt() {
         running = false;
-        updateStatus("Interrompido");
+        updateStatus("Serviço interrompido");
     }
 
     @Override
@@ -67,18 +89,22 @@ public class AutoPilotService extends AccessibilityService {
         super.onDestroy();
     }
 
+    private String activeRootPackage() {
+        try {
+            if (getRootInActiveWindow() != null &&
+                getRootInActiveWindow().getPackageName() != null) {
+                return getRootInActiveWindow().getPackageName().toString();
+            }
+        } catch (Throwable ignored) { }
+        return "";
+    }
+
     private final Runnable loop = new Runnable() {
         @Override public void run() {
             if (!GAME_PACKAGE.equals(foregroundPackage)) {
-                String rootPackage = "";
-                try {
-                    if (getRootInActiveWindow() != null &&
-                        getRootInActiveWindow().getPackageName() != null) {
-                        rootPackage = getRootInActiveWindow().getPackageName().toString();
-                    }
-                } catch (Throwable ignored) { }
-                if (GAME_PACKAGE.equals(rootPackage)) {
-                    foregroundPackage = rootPackage;
+                String root = activeRootPackage();
+                if (GAME_PACKAGE.equals(root)) {
+                    foregroundPackage = GAME_PACKAGE;
                     showPanel();
                 }
             }
@@ -93,26 +119,36 @@ public class AutoPilotService extends AccessibilityService {
                                 try {
                                     Bitmap bitmap = Bitmap.wrapHardwareBuffer(
                                         result.getHardwareBuffer(), result.getColorSpace());
-                                    if (bitmap != null) {
-                                        try { analyze(bitmap); }
-                                        finally { bitmap.recycle(); }
+                                    if (bitmap == null) {
+                                        updateStatus("A captura veio vazia");
+                                    } else {
+                                        try {
+                                            captures++;
+                                            analyze(bitmap);
+                                        } finally {
+                                            bitmap.recycle();
+                                        }
                                     }
-                                } catch (Throwable ignored) {
+                                } catch (Throwable error) {
+                                    updateStatus("Erro ao ler imagem");
                                 } finally {
-                                    result.getHardwareBuffer().close();
+                                    try { result.getHardwareBuffer().close(); }
+                                    catch (Throwable ignored) { }
                                     screenshotBusy = false;
                                 }
                             }
+
                             @Override public void onFailure(int errorCode) {
                                 screenshotBusy = false;
-                                updateStatus("Captura indisponível: " + errorCode);
+                                updateStatus("Captura falhou (" + errorCode + ")");
                             }
                         });
-                } catch (Throwable ignored) {
+                } catch (Throwable error) {
                     screenshotBusy = false;
+                    updateStatus("Falha ao iniciar captura");
                 }
             }
-            handler.postDelayed(this, 800L);
+            handler.postDelayed(this, CAPTURE_INTERVAL_MS);
         }
     };
 
@@ -120,25 +156,24 @@ public class AutoPilotService extends AccessibilityService {
         if (windowManager == null || panel != null) return;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(12, 8, 12, 8);
+        box.setPadding(10, 7, 10, 7);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xE5222630);
-        bg.setCornerRadius(18f);
-        bg.setStroke(2, 0xFF47C6AC);
+        bg.setColor(0xE51B2230);
+        bg.setCornerRadius(16f);
+        bg.setStroke(2, 0xFF45D6B0);
         box.setBackground(bg);
 
         TextView title = new TextView(this);
         title.setText("SUBWAY AUTO PILOT2");
-        title.setTextColor(0xFFFFFFFF);
-        title.setTextSize(12f);
-        title.setPadding(4, 0, 4, 5);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(11f);
         box.addView(title);
 
         status = new TextView(this);
-        status.setText("Bot desligado");
+        status.setText("Pronto para iniciar");
         status.setTextColor(0xFFE2E8F0);
-        status.setTextSize(11f);
-        status.setPadding(4, 0, 4, 5);
+        status.setTextSize(10f);
+        status.setPadding(0, 3, 0, 3);
         box.addView(status);
 
         LinearLayout row = new LinearLayout(this);
@@ -147,18 +182,25 @@ public class AutoPilotService extends AccessibilityService {
         start.setText("INICIAR");
         start.setTextSize(10f);
         start.setOnClickListener(v -> {
+            lane = 1;
+            dangerFrames = 0;
+            captures = 0;
+            gestures = 0;
+            lastMoveAt = 0L;
             running = true;
-            updateStatus("Bot ligado");
+            updateStatus("Ligado: analisando pista");
         });
+
         Button stop = new Button(this);
         stop.setText("PARAR");
         stop.setTextSize(10f);
         stop.setOnClickListener(v -> {
             running = false;
+            dangerFrames = 0;
             updateStatus("Bot parado");
         });
-        row.addView(start, new LinearLayout.LayoutParams(0, 44, 1f));
-        row.addView(stop, new LinearLayout.LayoutParams(0, 44, 1f));
+        row.addView(start, new LinearLayout.LayoutParams(0, 42, 1f));
+        row.addView(stop, new LinearLayout.LayoutParams(0, 42, 1f));
         box.addView(row);
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
@@ -170,8 +212,8 @@ public class AutoPilotService extends AccessibilityService {
             PixelFormat.TRANSLUCENT
         );
         params.gravity = Gravity.TOP | Gravity.LEFT;
-        params.x = 18;
-        params.y = 90;
+        params.x = 12;
+        params.y = 84;
         try {
             windowManager.addView(box, params);
             panel = box;
@@ -189,78 +231,190 @@ public class AutoPilotService extends AccessibilityService {
     }
 
     private void updateStatus(String value) {
-        if (status != null) status.setText(value);
+        if (status != null) {
+            final String msg = value;
+            handler.post(() -> {
+                if (status != null) status.setText(msg);
+            });
+        }
+    }
+
+    private static final class LaneRisk {
+        final float far;
+        final float near;
+        final float total;
+        LaneRisk(float far, float near) {
+            this.far = far;
+            this.near = near;
+            this.total = far * 0.42f + near * 0.58f;
+        }
     }
 
     private void analyze(Bitmap bitmap) {
         long now = System.currentTimeMillis();
-        if (now - lastMoveAt < 650L) return;
+        if (now - lastMoveAt < ACTION_COOLDOWN_MS) return;
         int w = bitmap.getWidth(), h = bitmap.getHeight();
-        if (w < 3 || h < 3) return;
-
-        double[] risk = new double[3];
-        for (int laneIndex = 0; laneIndex < 3; laneIndex++) {
-            int centerX = Math.max(1, Math.min(w - 2, (int)(w * (0.25 + laneIndex * 0.25))));
-            double sum = 0;
-            int count = 0;
-            int y0 = Math.min(h - 1, (int)(h * 0.56));
-            int y1 = Math.min(h - 1, (int)(h * 0.73));
-            for (int y = y0; y <= y1; y += 7) {
-                for (int x = centerX - w / 18; x <= centerX + w / 18; x += 7) {
-                    if (x < 0 || x >= w) continue;
-                    int c = bitmap.getPixel(x, y);
-                    int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
-                    int max = Math.max(r, Math.max(g, b));
-                    int min = Math.min(r, Math.min(g, b));
-                    int sat = max == 0 ? 0 : (max - min) * 100 / max;
-                    sum += (sat > 55 ? 1.0 : 0.0) + (max < 65 ? 0.7 : 0.0);
-                    count++;
-                }
-            }
-            risk[laneIndex] = count == 0 ? 1.0 : sum / count;
+        if (w < 120 || h < 200) {
+            updateStatus("Imagem muito pequena");
+            return;
         }
+
+        LaneRisk[] risks = new LaneRisk[3];
+        for (int i = 0; i < 3; i++) {
+            float far = scoreLaneBand(bitmap, i, 0.50f, 0.65f);
+            float near = scoreLaneBand(bitmap, i, 0.65f, 0.765f);
+            risks[i] = new LaneRisk(far, near);
+        }
+
+        lastLeftRisk = risks[0].total;
+        lastCenterRisk = risks[1].total;
+        lastRightRisk = risks[2].total;
 
         int safest = 0;
-        for (int i = 1; i < 3; i++) if (risk[i] < risk[safest]) safest = i;
-        if (risk[lane] > 0.24 && safest != lane && risk[safest] < risk[lane] * 0.78) {
-            swipe(safest < lane ? -1 : 1);
-            lane = safest;
-            lastMoveAt = now;
-            updateStatus("Desviando de faixa");
-        } else if (risk[lane] > 0.34) {
-            if (nextEscapeIsJump) {
-                verticalSwipe(true);
-                updateStatus("Tentando pular");
-            } else {
-                verticalSwipe(false);
-                updateStatus("Tentando deslizar");
-            }
-            nextEscapeIsJump = !nextEscapeIsJump;
-            lastMoveAt = now;
-        } else {
-            updateStatus("Procurando caminho");
+        for (int i = 1; i < 3; i++) {
+            if (risks[i].total < risks[safest].total) safest = i;
         }
+
+        float current = risks[lane].total;
+        float best = risks[safest].total;
+        float advantage = current - best;
+        boolean laneThreat = current > 0.20f && safest != lane && advantage > 0.055f;
+
+        if (laneThreat) {
+            dangerFrames++;
+        } else {
+            dangerFrames = Math.max(0, dangerFrames - 1);
+        }
+
+        if (dangerFrames >= 2 && safest != lane) {
+            int direction = safest < lane ? -1 : 1;
+            boolean sent = swipe(direction);
+            if (sent) {
+                lane += direction;
+                gestures++;
+                lastMoveAt = now;
+                dangerFrames = 0;
+                updateStatus(String.format(Locale.US,
+                    "Desvio! Faixa %s | %.2f / %.2f / %.2f",
+                    laneName(lane), lastLeftRisk, lastCenterRisk, lastRightRisk));
+                return;
+            }
+        }
+
+        // If every corridor is busy, choose an evasive move based on where the
+        // visual activity is strongest: low obstacle -> jump; high obstacle -> slide.
+        if (current > 0.36f && best > 0.31f) {
+            boolean jump = risks[lane].near >= risks[lane].far;
+            boolean sent = verticalSwipe(jump);
+            if (sent) {
+                gestures++;
+                lastMoveAt = now;
+                dangerFrames = 0;
+                updateStatus((jump ? "Pulando" : "Deslizando") +
+                    String.format(Locale.US, " | E/M/D %.2f %.2f %.2f",
+                        lastLeftRisk, lastCenterRisk, lastRightRisk));
+                return;
+            }
+        }
+
+        updateStatus(String.format(Locale.US,
+            "Lendo pista %s | E/M/D %.2f %.2f %.2f | %d gestos",
+            laneName(lane), lastLeftRisk, lastCenterRisk, lastRightRisk, gestures));
     }
 
-    private void swipe(int direction) {
-        float w = getResources().getDisplayMetrics().widthPixels;
-        float h = getResources().getDisplayMetrics().heightPixels;
-        Path p = new Path();
-        p.moveTo(w * 0.5f, h * 0.72f);
-        p.lineTo(w * 0.5f + direction * w * 0.24f, h * 0.72f);
-        dispatchGesture(new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(p, 0, 120)).build(), null, null);
+    private float scoreLaneBand(Bitmap bitmap, int laneIndex, float top, float bottom) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int edgeCount = 0, saturatedCount = 0, count = 0;
+        long sum = 0L, sumSquares = 0L;
+
+        int y0 = Math.max(2, (int)(h * top));
+        int y1 = Math.min(h - 3, (int)(h * bottom));
+        for (int y = y0; y <= y1; y += 5) {
+            float progress = clamp((y / (float)h - 0.46f) / 0.31f);
+            float spread = 0.095f + 0.155f * progress;
+            float center = laneIndex == 0 ? 0.5f - spread :
+                           laneIndex == 2 ? 0.5f + spread : 0.5f;
+            int centerX = (int)(w * center);
+            int halfWidth = Math.max(8, (int)(w * (0.052f + 0.020f * progress)));
+
+            for (int x = Math.max(2, centerX - halfWidth);
+                 x <= Math.min(w - 3, centerX + halfWidth); x += 5) {
+                int c = bitmap.getPixel(x, y);
+                int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
+                int luminance = (r * 30 + g * 59 + b * 11) / 100;
+                int max = Math.max(r, Math.max(g, b));
+                int min = Math.min(r, Math.min(g, b));
+                int saturation = max == 0 ? 0 : (max - min) * 100 / max;
+
+                int right = bitmap.getPixel(x + 3, y);
+                int down = bitmap.getPixel(x, y + 3);
+                int lumRight = (Color.red(right) * 30 + Color.green(right) * 59 +
+                    Color.blue(right) * 11) / 100;
+                int lumDown = (Color.red(down) * 30 + Color.green(down) * 59 +
+                    Color.blue(down) * 11) / 100;
+                if (Math.abs(luminance - lumRight) + Math.abs(luminance - lumDown) > 58)
+                    edgeCount++;
+                if (saturation > 42 && max > 70) saturatedCount++;
+                sum += luminance;
+                sumSquares += (long)luminance * luminance;
+                count++;
+            }
+        }
+
+        if (count == 0) return 0f;
+        float edgeRate = edgeCount / (float)count;
+        float saturatedRate = saturatedCount / (float)count;
+        float mean = sum / (float)count;
+        float variance = Math.max(0f, sumSquares / (float)count - mean * mean);
+        float normalizedStdDev = Math.min(1f, (float)Math.sqrt(variance) / 75f);
+        return 0.46f * edgeRate + 0.24f * saturatedRate + 0.30f * normalizedStdDev;
     }
 
-    private void verticalSwipe(boolean up) {
+    private boolean swipe(int direction) {
         float w = getResources().getDisplayMetrics().widthPixels;
         float h = getResources().getDisplayMetrics().heightPixels;
-        float startY = up ? h * 0.78f : h * 0.43f;
-        float endY = up ? h * 0.43f : h * 0.78f;
-        Path p = new Path();
-        p.moveTo(w * 0.5f, startY);
-        p.lineTo(w * 0.5f, endY);
-        dispatchGesture(new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(p, 0, 150)).build(), null, null);
+        Path path = new Path();
+        path.moveTo(w * 0.5f, h * 0.73f);
+        path.lineTo(w * 0.5f + direction * w * 0.23f, h * 0.73f);
+        return dispatchGesture(new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path, 0, 115))
+            .build(), new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription gesture) {
+                    lastGestureAccepted = true;
+                }
+                @Override public void onCancelled(GestureDescription gesture) {
+                    lastGestureAccepted = false;
+                    updateStatus("O Android cancelou o movimento");
+                }
+            }, null);
+    }
+
+    private boolean verticalSwipe(boolean up) {
+        float w = getResources().getDisplayMetrics().widthPixels;
+        float h = getResources().getDisplayMetrics().heightPixels;
+        float startY = up ? h * 0.80f : h * 0.45f;
+        float endY = up ? h * 0.44f : h * 0.80f;
+        Path path = new Path();
+        path.moveTo(w * 0.5f, startY);
+        path.lineTo(w * 0.5f, endY);
+        return dispatchGesture(new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path, 0, 145))
+            .build(), new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription gesture) {
+                    lastGestureAccepted = true;
+                }
+                @Override public void onCancelled(GestureDescription gesture) {
+                    lastGestureAccepted = false;
+                    updateStatus("O Android cancelou o movimento");
+                }
+            }, null);
+    }
+
+    private String laneName(int value) {
+        return value == 0 ? "esquerda" : value == 1 ? "centro" : "direita";
+    }
+
+    private float clamp(float value) {
+        return Math.max(0f, Math.min(1f, value));
     }
 }
