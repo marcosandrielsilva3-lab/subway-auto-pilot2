@@ -31,7 +31,9 @@ public class AutoPilotService extends AccessibilityService {
     private TextView status;
     private volatile String foregroundPackage = "";
     private volatile boolean running = false;
+    private volatile boolean userPaused = false;
     private volatile boolean screenshotBusy = false;
+    private volatile long autoStartAt = 0L;
 
     private long lastMoveAt = 0L;
     private int lane = 1; // 0 = esquerda, 1 = centro, 2 = direita
@@ -48,6 +50,7 @@ public class AutoPilotService extends AccessibilityService {
         String rootPackage = activeRootPackage();
         if (GAME_PACKAGE.equals(rootPackage)) {
             foregroundPackage = GAME_PACKAGE;
+            beginAutomaticMode();
             showPanel();
         }
         handler.removeCallbacks(loop);
@@ -65,13 +68,17 @@ public class AutoPilotService extends AccessibilityService {
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             foregroundPackage = pkg;
             if (GAME_PACKAGE.equals(pkg)) {
+                if (!userPaused) beginAutomaticMode();
                 showPanel();
             } else {
                 running = false;
+                autoStartAt = 0L;
+                userPaused = false;
                 hidePanel();
             }
         } else if (GAME_PACKAGE.equals(pkg)) {
             foregroundPackage = GAME_PACKAGE;
+            if (!userPaused && !running) beginAutomaticMode();
             if (panel == null) showPanel();
         }
     }
@@ -105,11 +112,13 @@ public class AutoPilotService extends AccessibilityService {
                 String root = activeRootPackage();
                 if (GAME_PACKAGE.equals(root)) {
                     foregroundPackage = GAME_PACKAGE;
+                    if (!userPaused && !running) beginAutomaticMode();
                     showPanel();
                 }
             }
 
-            if (running && GAME_PACKAGE.equals(foregroundPackage) &&
+            if (running && System.currentTimeMillis() >= autoStartAt &&
+                GAME_PACKAGE.equals(foregroundPackage) &&
                 Build.VERSION.SDK_INT >= 30 && !screenshotBusy) {
                 screenshotBusy = true;
                 try {
@@ -152,6 +161,15 @@ public class AutoPilotService extends AccessibilityService {
         }
     };
 
+    private void beginAutomaticMode() {
+        if (userPaused) return;
+        running = true;
+        if (autoStartAt == 0L) {
+            autoStartAt = System.currentTimeMillis() + 4500L;
+            updateStatus("Auto ligado: iniciando em 4s");
+        }
+    }
+
     private void showPanel() {
         if (windowManager == null || panel != null) return;
         LinearLayout box = new LinearLayout(this);
@@ -170,7 +188,7 @@ public class AutoPilotService extends AccessibilityService {
         box.addView(title);
 
         status = new TextView(this);
-        status.setText("Pronto para iniciar");
+        status.setText(running ? "Bot automático ligado" : "Pronto para iniciar");
         status.setTextColor(0xFFE2E8F0);
         status.setTextSize(10f);
         status.setPadding(0, 3, 0, 3);
@@ -187,6 +205,8 @@ public class AutoPilotService extends AccessibilityService {
             captures = 0;
             gestures = 0;
             lastMoveAt = 0L;
+            userPaused = false;
+            autoStartAt = 0L;
             running = true;
             updateStatus("Ligado: analisando pista");
         });
@@ -196,6 +216,8 @@ public class AutoPilotService extends AccessibilityService {
         stop.setTextSize(10f);
         stop.setOnClickListener(v -> {
             running = false;
+            userPaused = true;
+            autoStartAt = 0L;
             dangerFrames = 0;
             updateStatus("Bot parado");
         });
