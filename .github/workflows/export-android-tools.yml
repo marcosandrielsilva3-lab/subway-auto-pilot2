@@ -10,13 +10,13 @@ on:
 jobs:
   export:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
       - name: Install Android build tools
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36"
+        run: sdkmanager "build-tools;36.0.0" "platforms;android-36"
       - name: Package official tools
         run: |
           mkdir -p export
