@@ -20,7 +20,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public class AutoPilotService extends AccessibilityService {
-    private static final String GAME_PACKAGE = "ss.randomkzn.com";
+    private static final String GAME_PACKAGE = "ss.randomkzn.com.autopilot2";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private View panel;
