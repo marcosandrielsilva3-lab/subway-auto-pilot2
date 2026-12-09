@@ -126,20 +126,32 @@ public class AutoPilotService extends AccessibilityService {
                         new TakeScreenshotCallback() {
                             @Override public void onSuccess(ScreenshotResult result) {
                                 try {
-                                    Bitmap bitmap = Bitmap.wrapHardwareBuffer(
+                                    Bitmap hardwareBitmap = Bitmap.wrapHardwareBuffer(
                                         result.getHardwareBuffer(), result.getColorSpace());
-                                    if (bitmap == null) {
-                                        updateStatus("A captura veio vazia");
+                                    if (hardwareBitmap == null) {
+                                        updateStatus("Captura vazia (buffer sem imagem)");
                                     } else {
+                                        Bitmap softwareBitmap = null;
                                         try {
-                                            captures++;
-                                            analyze(bitmap);
+                                            // Hardware-backed screenshots cannot be read by CPU pixel scanners.
+                                            softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false);
+                                            if (softwareBitmap == null) {
+                                                updateStatus("Não foi possível converter a imagem");
+                                            } else {
+                                                captures++;
+                                                analyze(softwareBitmap);
+                                            }
                                         } finally {
-                                            bitmap.recycle();
+                                            if (softwareBitmap != null) softwareBitmap.recycle();
+                                            hardwareBitmap.recycle();
                                         }
                                     }
                                 } catch (Throwable error) {
-                                    updateStatus("Erro ao ler imagem");
+                                    String detail = error.getClass().getSimpleName();
+                                    if (error.getMessage() != null && !error.getMessage().isEmpty()) {
+                                        detail += ": " + error.getMessage();
+                                    }
+                                    updateStatus("Falha leitura: " + detail);
                                 } finally {
                                     try { result.getHardwareBuffer().close(); }
                                     catch (Throwable ignored) { }
