@@ -1,0 +1,29 @@
+name: Export Android APK validation tools
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+    paths:
+      - ".github/workflows/export-android-tools.yml"
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - name: Install Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36"
+      - name: Package official tools
+        run: |
+          mkdir -p export
+          cp -a "$ANDROID_HOME/build-tools/36.0.0" export/build-tools-36.0.0
+          zip -qr android-build-tools-36.zip export
+      - name: Upload tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-tools-36
+          path: android-build-tools-36.zip
