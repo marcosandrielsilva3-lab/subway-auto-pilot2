@@ -21,7 +21,7 @@ import android.widget.TextView;
 import java.util.Locale;
 
 public class AutoPilotService extends AccessibilityService {
-    private static final String GAME_PACKAGE = "ss.randomkzn.com.autopilot3";
+    private static final String GAME_PACKAGE = "ss.randomkzn.com.autopilot4";
     private static final long CAPTURE_INTERVAL_MS = 650L;
     private static final long ACTION_COOLDOWN_MS = 620L;
 
