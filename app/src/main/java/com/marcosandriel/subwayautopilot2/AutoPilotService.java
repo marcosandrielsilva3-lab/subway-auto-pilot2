@@ -310,9 +310,10 @@ public class AutoPilotService extends AccessibilityService {
         }
 
         float current = risks[lane].total;
-        float best = risks[safest].total;
-        float advantage = current - best;
-        boolean laneThreat = current > 0.20f && safest != lane && advantage > 0.055f;
+        int nextLane = safest < lane ? lane - 1 : safest > lane ? lane + 1 : lane;
+        float nextRisk = risks[nextLane].total;
+        float advantage = current - nextRisk;
+        boolean laneThreat = nextLane != lane && current > 0.14f && advantage > 0.035f;
 
         if (laneThreat) {
             dangerFrames++;
@@ -320,24 +321,28 @@ public class AutoPilotService extends AccessibilityService {
             dangerFrames = Math.max(0, dangerFrames - 1);
         }
 
-        if (dangerFrames >= 2 && safest != lane) {
-            int direction = safest < lane ? -1 : 1;
+        // Move one lane per swipe. The previous build could record a two-lane
+        // jump in software after sending only one physical swipe.
+        if (dangerFrames >= 1 && nextLane != lane) {
+            int direction = nextLane < lane ? -1 : 1;
             boolean sent = swipe(direction);
             if (sent) {
-                lane += direction;
+                lane = nextLane;
                 gestures++;
                 lastMoveAt = now;
                 dangerFrames = 0;
                 updateStatus(String.format(Locale.US,
-                    "Desvio! Faixa %s | %.2f / %.2f / %.2f",
-                    laneName(lane), lastLeftRisk, lastCenterRisk, lastRightRisk));
+                    "Desvio para %s | E/M/D %.2f / %.2f / %.2f | %d gestos",
+                    laneName(lane), lastLeftRisk, lastCenterRisk, lastRightRisk, gestures));
                 return;
+            } else {
+                updateStatus("Android recusou o gesto de faixa");
             }
         }
 
-        // If every corridor is busy, choose an evasive move based on where the
-        // visual activity is strongest: low obstacle -> jump; high obstacle -> slide.
-        if (current > 0.36f && best > 0.31f) {
+        // Emergency evasive movement if all three lanes are visually occupied.
+        float best = risks[safest].total;
+        if (current > 0.29f && best > 0.25f) {
             boolean jump = risks[lane].near >= risks[lane].far;
             boolean sent = verticalSwipe(jump);
             if (sent) {
@@ -345,9 +350,11 @@ public class AutoPilotService extends AccessibilityService {
                 lastMoveAt = now;
                 dangerFrames = 0;
                 updateStatus((jump ? "Pulando" : "Deslizando") +
-                    String.format(Locale.US, " | E/M/D %.2f %.2f %.2f",
-                        lastLeftRisk, lastCenterRisk, lastRightRisk));
+                    String.format(Locale.US, " | E/M/D %.2f %.2f %.2f | %d gestos",
+                        lastLeftRisk, lastCenterRisk, lastRightRisk, gestures));
                 return;
+            } else {
+                updateStatus("Android recusou o gesto vertical");
             }
         }
 
