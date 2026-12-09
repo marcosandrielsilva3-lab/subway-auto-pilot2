@@ -5,4 +5,4 @@
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
-    android:description="@string/accessibility_description" />
+    android:description="@string/app_name" />
