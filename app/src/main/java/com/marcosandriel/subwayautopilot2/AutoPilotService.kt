@@ -17,6 +17,7 @@ class AutoPilotService : AccessibilityService() {
     private var lastMove = 0L
     private var lane = 1
     private var nextEscapeIsJump = true
+    private val supportedGamePackages = setOf("ss.randomkzn.com", "com.kiloo.subwaysurf")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -40,7 +41,9 @@ class AutoPilotService : AccessibilityService() {
         override fun run() {
             val running = getSharedPreferences("pilot", MODE_PRIVATE)
                 .getBoolean("running", false)
-            if (running && Build.VERSION.SDK_INT >= 30 && !busy) {
+            val activePackage = rootInActiveWindow?.packageName?.toString()
+            val isSubwaySurfers = activePackage in supportedGamePackages
+            if (running && isSubwaySurfers && Build.VERSION.SDK_INT >= 30 && !busy) {
                 busy = true
                 takeScreenshot(display?.displayId ?: 0, mainExecutor,
                     object : TakeScreenshotCallback {
