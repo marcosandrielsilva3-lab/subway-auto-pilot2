@@ -1,4 +1,3 @@
 <resources>
     <string name="app_name">Subway Auto Pilot2</string>
-    <string name="accessibility_description">Detecta possíveis obstáculos na tela e envia gestos no Subway Surfers. Requer ativação manual.</string>
 </resources>
